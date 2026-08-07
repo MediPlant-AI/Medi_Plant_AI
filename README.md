@@ -6,7 +6,6 @@ MediPlant AI is an intelligent ecosystem designed to help users identify medicin
 
 The project currently contains the following major components:
 
-- **Web Frontend (Described in `frontend_analysis.md`)**: A modern web application built using Vite, React 18, React Router DOM 6, and Tailwind CSS.
 - **Mobile Application (`mediplant-mobile`)**: A React Native application providing on-the-go plant identification and management.
 
 ## 📱 Mobile Application (`mediplant-mobile`)
@@ -29,9 +28,7 @@ The mobile application is built with React Native and provides native capabiliti
 
 ---
 
-## 💻 Web Application (Architecture Overview)
 
-*Note: The web application structure is detailed in `frontend_analysis.md`.*
 
 The web frontend is designed to be a scalable and responsive platform for managing and exploring the MediPlant AI database.
 
