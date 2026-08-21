@@ -15,14 +15,14 @@ The mobile application is built with React Native and provides native capabiliti
 ### Key Features
 - **Plant Identification**: Uses `react-native-vision-camera` and `react-native-fast-tflite` to scan and identify plants in real-time.
 - **Voice Assistant**: Integrated voice assistance using `react-native-tts` for hands-free interactions and learning about plants.
-- **User Authentication**: Secure login and registration powered by `@react-native-firebase/auth`.
+- **User Authentication**: Secure login and registration powered by Supabase Auth.
 - **Plant Library & Dashboard**: Manage saved plants, view search history, and explore plant details.
-- **Cloud Sync**: Uses `@react-native-firebase/firestore` to sync user data and saved plants across devices.
+- **Cloud Sync**: Uses Supabase Postgres & Realtime subscriptions to sync user data and saved plants across devices.
 
 ### Tech Stack (Mobile)
 - **Framework**: React Native (`0.72.6`)
 - **Navigation**: React Navigation (Stack & Drawer)
-- **Backend Services**: Firebase (Auth, Firestore, Storage)
+- **Backend Services**: Supabase (Auth, Database, Storage)
 - **AI / ML**: TensorFlow Lite (`react-native-fast-tflite`)
 - **UI/Styling**: React Native Reanimated, Linear Gradients, Vector Icons
 

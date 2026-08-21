@@ -1,4 +1,5 @@
-import React, {useState} from 'react';
+import React, { useState } from 'react';
+import {useTheme} from '../context/ThemeContext';
 import {
   StyleSheet,
   Text,
@@ -8,27 +9,35 @@ import {
   ScrollView,
   KeyboardAvoidingView,
   Platform,
+  Alert,
 } from 'react-native';
-import {useAuth} from '../context/AuthContext';
+import { useAuth } from '../context/AuthContext';
 
-export default function RegisterScreen({navigation}) {
-  const {register} = useAuth();
+export default function RegisterScreen({ navigation }) {
+  const {colors} = useTheme();
+  const styles = makeStyles(colors);
+  const { register } = useAuth();
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
+  const [location, setLocation] = useState('');
+  const [bio, setBio] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
   const handleRegister = async () => {
     if (!fullName.trim() || !email.trim() || !password.trim()) {
-      setError('Please fill in all fields.');
+      setError('Please fill in all required fields.');
       return;
     }
 
     setLoading(true);
     setError('');
     try {
-      await register({fullName, email, password});
+      await register({ fullName, email, phone, bio, location, password });
+      // Registration succeeded — navigate directly to Login screen
+      navigation.replace('Login');
     } catch (err) {
       setError(err.message || 'Registration failed. Please try again.');
     } finally {
@@ -38,7 +47,7 @@ export default function RegisterScreen({navigation}) {
 
   return (
     <KeyboardAvoidingView
-      style={{flex: 1}}
+      style={{ flex: 1 }}
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <ScrollView style={styles.container} contentContainerStyle={styles.content}>
         {/* Brand logo container */}
@@ -56,34 +65,67 @@ export default function RegisterScreen({navigation}) {
 
           {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
-          <Text style={styles.label}>Full Name</Text>
+          <Text style={styles.label}>Full Name <Text style={styles.required}>*</Text></Text>
           <TextInput
             style={styles.input}
             value={fullName}
             onChangeText={setFullName}
             placeholder="e.g. Shraddha Patil"
-            placeholderTextColor="#AEB9C9"
+            placeholderTextColor={colors.placeholder}
             autoCapitalize="words"
           />
 
-          <Text style={styles.label}>Email Address</Text>
+          <Text style={styles.label}>Email Address <Text style={styles.required}>*</Text></Text>
           <TextInput
             style={styles.input}
             value={email}
             onChangeText={setEmail}
             placeholder="e.g. name@example.com"
-            placeholderTextColor="#AEB9C9"
+            placeholderTextColor={colors.placeholder}
             keyboardType="email-address"
             autoCapitalize="none"
           />
 
-          <Text style={styles.label}>Password</Text>
+          <Text style={styles.label}>Phone Number <Text style={styles.optional}>(optional)</Text></Text>
+          <TextInput
+            style={styles.input}
+            value={phone}
+            onChangeText={setPhone}
+            placeholder="e.g. +91 98765 43210"
+            placeholderTextColor={colors.placeholder}
+            keyboardType="phone-pad"
+          />
+
+          <Text style={styles.label}>Location <Text style={styles.optional}>(optional)</Text></Text>
+          <TextInput
+            style={styles.input}
+            value={location}
+            onChangeText={setLocation}
+            placeholder="e.g. Pune, Maharashtra"
+            placeholderTextColor={colors.placeholder}
+            autoCapitalize="words"
+          />
+
+          <Text style={styles.label}>Bio <Text style={styles.optional}>(optional)</Text></Text>
+          <TextInput
+            style={[styles.input, styles.bioInput]}
+            value={bio}
+            onChangeText={setBio}
+            placeholder="A short line about yourself, e.g. your interest in plants or Ayurveda"
+            placeholderTextColor={colors.placeholder}
+            multiline
+            numberOfLines={3}
+            maxLength={200}
+            textAlignVertical="top"
+          />
+
+          <Text style={styles.label}>Password <Text style={styles.required}>*</Text></Text>
           <TextInput
             style={styles.input}
             value={password}
             onChangeText={setPassword}
-            placeholder="••••••••"
-            placeholderTextColor="#AEB9C9"
+            placeholder="Min. 6 characters"
+            placeholderTextColor={colors.placeholder}
             secureTextEntry
             autoCapitalize="none"
           />
@@ -105,10 +147,10 @@ export default function RegisterScreen({navigation}) {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F5F7F6',
+    backgroundColor: colors.background,
   },
   content: {
     padding: 24,
@@ -120,7 +162,7 @@ const styles = StyleSheet.create({
     marginBottom: 36,
   },
   logoBadge: {
-    backgroundColor: '#1FA35F',
+    backgroundColor: colors.primary,
     width: 60,
     height: 60,
     borderRadius: 18,
@@ -134,36 +176,36 @@ const styles = StyleSheet.create({
   logoText: {
     fontSize: 24,
     fontWeight: 'bold',
-    color: '#141B29',
+    color: colors.text,
   },
   logoSub: {
     fontSize: 13,
-    color: '#7C8AA0',
+    color: colors.textMuted,
     marginTop: 4,
   },
   card: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#E6EAE8',
+    borderColor: colors.border,
     padding: 20,
     elevation: 2,
     shadowColor: '#0F2B1D',
-    shadowOffset: {width: 0, height: 2},
+    shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.05,
     shadowRadius: 4,
   },
   cardTitle: {
     fontSize: 18,
     fontWeight: 'bold',
-    color: '#2E3B52',
+    color: colors.text,
     marginBottom: 20,
   },
   errorText: {
-    color: '#EB5757',
+    color: colors.danger,
     fontSize: 12,
     fontWeight: '600',
-    backgroundColor: '#FFF2F2',
+    backgroundColor: colors.dangerLight,
     padding: 10,
     borderRadius: 8,
     marginBottom: 16,
@@ -171,22 +213,33 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 12,
     fontWeight: 'bold',
-    color: '#4E5D75',
+    color: colors.textSecondary,
     marginBottom: 6,
   },
+  required: {
+    color: colors.danger,
+  },
+  optional: {
+    color: colors.placeholder,
+    fontWeight: 'normal',
+  },
   input: {
-    backgroundColor: '#F5F7F6',
+    backgroundColor: colors.background,
     borderWidth: 1,
-    borderColor: '#E6EAE8',
+    borderColor: colors.border,
     borderRadius: 10,
     paddingVertical: 10,
     paddingHorizontal: 12,
     fontSize: 14,
-    color: '#2E3B52',
+    color: colors.text,
     marginBottom: 16,
   },
+  bioInput: {
+    height: 72,
+    paddingTop: 10,
+  },
   submitBtn: {
-    backgroundColor: '#1FA35F',
+    backgroundColor: colors.primary,
     borderRadius: 10,
     paddingVertical: 12,
     alignItems: 'center',
@@ -204,11 +257,11 @@ const styles = StyleSheet.create({
   },
   footerText: {
     fontSize: 13,
-    color: '#7C8AA0',
+    color: colors.textMuted,
   },
   linkText: {
     fontSize: 13,
-    color: '#1FA35F',
+    color: colors.primary,
     fontWeight: 'bold',
   },
 });

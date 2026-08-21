@@ -1,5 +1,8 @@
-import React, {useState} from 'react';
+import React, { useState } from 'react';
+import {useTheme} from '../context/ThemeContext';
 import {
+  ActivityIndicator,
+  Modal,
   StyleSheet,
   Text,
   View,
@@ -9,10 +12,33 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
-import {useAuth} from '../context/AuthContext';
+import { useAuth } from '../context/AuthContext';
 
-export default function LoginScreen({navigation}) {
-  const {login} = useAuth();
+// Supabase returns generic/technical error messages (e.g. "Invalid login
+// credentials", network errors, etc). This maps them to clear,
+// user-facing text without revealing whether it was the email or the
+// password specifically that was wrong (that's a security best practice —
+// telling an attacker "email not found" vs "wrong password" lets them
+// enumerate valid accounts).
+function mapAuthError(err) {
+  const raw = (err?.message || err?.error?.message || '').toLowerCase();
+
+  if (raw.includes('invalid login credentials') || raw.includes('invalid credentials')) {
+    return 'Incorrect email or password. Please try again.';
+  }
+  if (raw.includes('email not confirmed')) {
+    return 'Please verify your email before signing in.';
+  }
+  if (raw.includes('network') || raw.includes('fetch')) {
+    return 'Network error. Please check your connection and try again.';
+  }
+  return 'Login failed. Please check your credentials and try again.';
+}
+
+export default function LoginScreen({ navigation }) {
+  const {colors} = useTheme();
+  const styles = makeStyles(colors);
+  const { login } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -27,9 +53,9 @@ export default function LoginScreen({navigation}) {
     setLoading(true);
     setError('');
     try {
-      await login({email, password});
+      await login({ email, password });
     } catch (err) {
-      setError(err.message || 'Login failed. Please check credentials.');
+      setError(mapAuthError(err));
     } finally {
       setLoading(false);
     }
@@ -37,10 +63,13 @@ export default function LoginScreen({navigation}) {
 
   return (
     <KeyboardAvoidingView
-      style={{flex: 1}}
+      style={{ flex: 1 }}
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-      <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-        {/* Brand logo container */}
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled">
+        {/* Brand logo */}
         <View style={styles.logoContainer}>
           <View style={styles.logoBadge}>
             <Text style={styles.logoBadgeText}>🌿</Text>
@@ -53,15 +82,13 @@ export default function LoginScreen({navigation}) {
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Sign In</Text>
 
-          {error ? <Text style={styles.errorText}>{error}</Text> : null}
-
           <Text style={styles.label}>Email Address</Text>
           <TextInput
             style={styles.input}
             value={email}
             onChangeText={setEmail}
             placeholder="e.g. name@example.com"
-            placeholderTextColor="#AEB9C9"
+            placeholderTextColor={colors.placeholder}
             keyboardType="email-address"
             autoCapitalize="none"
           />
@@ -72,13 +99,23 @@ export default function LoginScreen({navigation}) {
             value={password}
             onChangeText={setPassword}
             placeholder="••••••••"
-            placeholderTextColor="#AEB9C9"
+            placeholderTextColor={colors.placeholder}
             secureTextEntry
             autoCapitalize="none"
           />
 
-          <TouchableOpacity style={styles.submitBtn} onPress={handleLogin} disabled={loading}>
-            <Text style={styles.submitBtnText}>{loading ? 'Signing In...' : 'Sign In'}</Text>
+          {/* Error message below password field */}
+          {error !== '' && (
+            <View style={styles.errorBox}>
+              <Text style={styles.errorText}>⚠️ {error}</Text>
+            </View>
+          )}
+
+          <TouchableOpacity
+            style={[styles.submitBtn, loading && styles.submitBtnDisabled]}
+            onPress={handleLogin}
+            disabled={loading}>
+            <Text style={styles.submitBtnText}>Sign In</Text>
           </TouchableOpacity>
         </View>
 
@@ -90,14 +127,22 @@ export default function LoginScreen({navigation}) {
           </TouchableOpacity>
         </View>
       </ScrollView>
+
+      {/* Loading overlay — uses Modal to guarantee it renders on top on Android */}
+      <Modal transparent animationType="none" visible={loading}>
+        <View style={styles.loadingOverlay}>
+          <ActivityIndicator size="large" color={colors.primary} />
+          <Text style={styles.loadingText}>Signing in…</Text>
+        </View>
+      </Modal>
     </KeyboardAvoidingView>
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F5F7F6',
+    backgroundColor: colors.background,
   },
   content: {
     padding: 24,
@@ -109,7 +154,7 @@ const styles = StyleSheet.create({
     marginBottom: 36,
   },
   logoBadge: {
-    backgroundColor: '#1FA35F',
+    backgroundColor: colors.primary,
     width: 60,
     height: 60,
     borderRadius: 18,
@@ -123,68 +168,85 @@ const styles = StyleSheet.create({
   logoText: {
     fontSize: 24,
     fontWeight: 'bold',
-    color: '#141B29',
+    color: colors.text,
   },
   logoSub: {
     fontSize: 13,
-    color: '#7C8AA0',
+    color: colors.textMuted,
     marginTop: 4,
   },
   card: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#E6EAE8',
+    borderColor: colors.border,
     padding: 20,
     elevation: 2,
     shadowColor: '#0F2B1D',
-    shadowOffset: {width: 0, height: 2},
+    shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.05,
     shadowRadius: 4,
   },
   cardTitle: {
     fontSize: 18,
     fontWeight: 'bold',
-    color: '#2E3B52',
+    color: colors.text,
     marginBottom: 20,
-  },
-  errorText: {
-    color: '#EB5757',
-    fontSize: 12,
-    fontWeight: '600',
-    backgroundColor: '#FFF2F2',
-    padding: 10,
-    borderRadius: 8,
-    marginBottom: 16,
   },
   label: {
     fontSize: 12,
     fontWeight: 'bold',
-    color: '#4E5D75',
+    color: colors.textSecondary,
     marginBottom: 6,
   },
   input: {
-    backgroundColor: '#F5F7F6',
+    backgroundColor: colors.background,
     borderWidth: 1,
-    borderColor: '#E6EAE8',
+    borderColor: colors.border,
     borderRadius: 10,
     paddingVertical: 10,
     paddingHorizontal: 12,
     fontSize: 14,
-    color: '#2E3B52',
+    color: colors.text,
     marginBottom: 16,
   },
+  errorBox: {
+    backgroundColor: colors.dangerLight,
+    borderRadius: 8,
+    padding: 10,
+    marginBottom: 12,
+  },
+  errorText: {
+    color: colors.danger,
+    fontSize: 12,
+    fontWeight: '600',
+  },
   submitBtn: {
-    backgroundColor: '#1FA35F',
+    backgroundColor: colors.primary,
     borderRadius: 10,
     paddingVertical: 12,
     alignItems: 'center',
     marginTop: 10,
   },
+  submitBtnDisabled: {
+    opacity: 0.6,
+  },
   submitBtnText: {
     color: '#FFFFFF',
     fontWeight: 'bold',
     fontSize: 15,
+  },
+  loadingOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.35)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  loadingText: {
+    color: '#FFFFFF',
+    marginTop: 12,
+    fontSize: 14,
+    fontWeight: '600',
   },
   footer: {
     flexDirection: 'row',
@@ -193,11 +255,11 @@ const styles = StyleSheet.create({
   },
   footerText: {
     fontSize: 13,
-    color: '#7C8AA0',
+    color: colors.textMuted,
   },
   linkText: {
     fontSize: 13,
-    color: '#1FA35F',
+    color: colors.primary,
     fontWeight: 'bold',
   },
 });

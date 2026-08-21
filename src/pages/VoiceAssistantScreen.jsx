@@ -1,4 +1,6 @@
 import React, {useState, useRef, useEffect} from 'react';
+import {useTheme} from '../context/ThemeContext';
+import {useLanguage} from '../context/LanguageContext';
 import {
   StyleSheet,
   Text,
@@ -9,9 +11,12 @@ import {
   KeyboardAvoidingView,
   Platform,
   ActivityIndicator,
+  PermissionsAndroid,
+  Alert,
 } from 'react-native';
 import Tts from 'react-native-tts';
-import {mockPlants} from '../data/mockPlants';
+import Voice from '@react-native-voice/voice';
+import { supabase } from '../lib/supabaseClient';
 
 const INITIAL_MESSAGES = [
   {
@@ -26,28 +31,97 @@ const INITIAL_MESSAGES = [
   },
 ];
 
+const requestMicrophonePermission = async () => {
+  if (Platform.OS === 'android') {
+    try {
+      const granted = await PermissionsAndroid.request(
+        PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
+        {
+          title: 'Microphone Permission',
+          message: 'MediPlant needs access to your microphone to recognize your voice.',
+          buttonNeutral: 'Ask Me Later',
+          buttonNegative: 'Cancel',
+          buttonPositive: 'OK',
+        },
+      );
+      if (granted === PermissionsAndroid.RESULTS.DENIED) {
+        Alert.alert('Permission Denied', 'Microphone access is required to use voice assistant.');
+        return false;
+      }
+      if (granted === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) {
+        Alert.alert('Permission Denied', 'Microphone access is permanently denied. Please enable it in system settings.');
+        return false;
+      }
+      return granted === PermissionsAndroid.RESULTS.GRANTED;
+    } catch (err) {
+      console.warn('Failed to request microphone permission', err);
+      return false;
+    }
+  }
+  return true;
+};
+
 export default function VoiceAssistantScreen() {
+  const {colors} = useTheme();
+  const {t} = useLanguage();
+  const styles = makeStyles(colors);
   const [messages, setMessages] = useState(INITIAL_MESSAGES);
   const [status, setStatus] = useState('idle'); // idle, listening, processing, speaking
   const [textInput, setTextInput] = useState('');
   
   const scrollViewRef = useRef(null);
 
-  // Initialize Text-To-Speech settings
+  // Keep a reference to respondTo to avoid stale closures in event listeners
+  const respondToRef = useRef(null);
+
+  // Initialize Text-To-Speech settings and Voice listeners
   useEffect(() => {
     try {
       Tts.getInitStatus().then(() => {
         Tts.setDefaultLanguage('en-US');
         Tts.setDefaultRate(0.5);
       });
-      
-      // Stop speech synthesis on unmount
-      return () => {
-        Tts.stop();
-      };
     } catch (err) {
       console.warn('TTS not configured or unsupported on this device', err);
     }
+
+    Voice.onSpeechStart = () => {
+      setStatus('listening');
+    };
+    
+    Voice.onSpeechEnd = () => {
+      setStatus('processing');
+    };
+    
+    Voice.onSpeechResults = (e) => {
+      if (e.value && e.value.length > 0) {
+        const recognizedText = e.value[0];
+        if (respondToRef.current) {
+          respondToRef.current(recognizedText);
+        }
+      } else {
+        setStatus('idle');
+      }
+    };
+    
+    Voice.onSpeechError = (e) => {
+      console.warn('Voice Speech Error: ', e);
+      setStatus('idle');
+    };
+    
+    // Stop speech synthesis and voice recognition on unmount
+    return () => {
+      try {
+        Tts.stop();
+      } catch (e) {
+        console.warn('Error stopping TTS', e);
+      }
+      try {
+        Voice.destroy().then(Voice.removeAllListeners);
+      } catch (e) {
+        console.warn('Error destroying Voice', e);
+      }
+    };
   }, []);
 
   const speak = (text) => {
@@ -74,46 +148,93 @@ export default function VoiceAssistantScreen() {
     setMessages((prev) => [...prev, {id: `u-${Date.now()}`, role: 'user', text: question}]);
     setStatus('processing');
 
-    // Simulating chatbot model latency
-    await new Promise((resolve) => setTimeout(resolve, 1400));
-
     const lower = question.toLowerCase();
-    const matchedPlant = mockPlants.find((plant) =>
-      lower.includes(plant.commonName.toLowerCase())
-    );
+    
+    // Fetch matching plant context from Supabase (to ground the prompt)
+    let matchedPlant = null;
+    try {
+      const { data: allPlants, error } = await supabase
+        .from('plants')
+        .select('*');
+        
+      if (!error && allPlants) {
+        matchedPlant = allPlants.find((plant) =>
+          lower.includes((plant.common_name || '').toLowerCase()) ||
+          lower.includes((plant.scientific_name || '').toLowerCase())
+        );
+      }
+    } catch (err) {
+      console.warn('Error fetching from Supabase for voice assistant:', err);
+    }
 
     let answer = '';
-    if (matchedPlant) {
-      answer = `${matchedPlant.commonName} (${matchedPlant.scientificName}) is traditionally used for: ${matchedPlant.benefits
-        .slice(0, 2)
-        .join(' and ')
-        .toLowerCase()}. ${matchedPlant.safety[0]}.`;
-    } else {
-      answer = "That's a great question! I'm trained to provide detailed traditional info on plants like Tulsi, Neem, Aloe Vera, Ashwagandha, and Turmeric.";
+    try {
+      // Call Supabase Edge Function: ask-gemini
+      const { data, error: functionError } = await supabase.functions.invoke('ask-gemini', {
+        body: {
+          question: question,
+          plantContext: matchedPlant,
+        },
+      });
+
+      if (functionError) {
+        throw functionError;
+      }
+
+      if (data && data.answer) {
+        answer = data.answer;
+      } else {
+        throw new Error('No answer field in Gemini function response');
+      }
+    } catch (err) {
+      console.warn('Gemini Edge Function failed, falling back to local database response:', err);
+      // Fallback response if Edge Function call fails
+      if (matchedPlant) {
+        const benefits = matchedPlant.benefits || [];
+        const benefitsText = benefits.length > 0 ? benefits.slice(0, 2).join(' and ').toLowerCase() : 'various traditional purposes';
+        const safetyText = (matchedPlant.safety && matchedPlant.safety.length > 0) ? ` ${matchedPlant.safety[0]}.` : '';
+        
+        answer = `${matchedPlant.common_name} (${matchedPlant.scientific_name}) is traditionally used for: ${benefitsText}.${safetyText}`;
+      } else {
+        answer = "That's a great question! I'm trained to provide detailed traditional info on plants like Tulsi, Neem, Aloe Vera, Ashwagandha, and Turmeric.";
+      }
     }
 
     setMessages((prev) => [...prev, {id: `a-${Date.now()}`, role: 'assistant', text: answer}]);
     speak(answer);
   };
 
+  // Keep respondToRef updated with the latest respondTo definition
+  useEffect(() => {
+    respondToRef.current = respondTo;
+  }, [respondTo]);
+
   const handleMicClick = async () => {
     if (status === 'listening') {
-      setStatus('processing');
-      // Simulate listening stop and transcription output
-      const sampleQueries = [
-        'How do I use Neem for skin care?',
-        'Is Ashwagandha safe during pregnancy?',
-        'What is Aloe Vera used for?',
-      ];
-      const selectedQuery = sampleQueries[Math.floor(Math.random() * sampleQueries.length)];
-      respondTo(selectedQuery);
+      try {
+        await Voice.stop();
+      } catch (e) {
+        console.warn('Failed to stop voice recognition', e);
+        setStatus('idle');
+      }
       return;
     }
 
     if (status !== 'idle' && status !== 'speaking') return;
 
-    Tts.stop();
-    setStatus('listening');
+    try {
+      const hasPermission = await requestMicrophonePermission();
+      if (!hasPermission) {
+        console.warn('Microphone permission not granted');
+        return;
+      }
+      Tts.stop();
+      setStatus('listening');
+      await Voice.start('en-US');
+    } catch (e) {
+      console.warn('Failed to start voice recognition', e);
+      setStatus('idle');
+    }
   };
 
   const handleTextSubmit = () => {
@@ -150,59 +271,68 @@ export default function VoiceAssistantScreen() {
 
           {status === 'processing' && (
             <View style={styles.thinkingContainer}>
-              <ActivityIndicator size="small" color="#1FA35F" />
-              <Text style={styles.thinkingText}>Thinking...</Text>
+              <ActivityIndicator size="small" color={colors.primary} />
+          <Text style={styles.thinkingText}>{t('voice_thinking', 'Thinking...')}</Text>
             </View>
           )}
         </ScrollView>
 
-        {/* Footer Voice Action Bar */}
+        {/* Footer Voice Action Bar (ChatGPT-style interface) */}
         <View style={styles.footerBar}>
-          <Text style={styles.statusText}>
-            {status === 'idle' && 'Tap mic to talk'}
-            {status === 'listening' && 'Listening... Tap to stop'}
-            {status === 'processing' && 'Understanding Intent...'}
-            {status === 'speaking' && 'Speaking answer out loud...'}
-          </Text>
+          {/* Status & Waveform Header */}
+          <View style={styles.statusRow}>
+            <Text style={styles.statusText}>
+              {status === 'idle' && t('voice_tap_mic', 'Tap mic to talk')}
+              {status === 'listening' && t('voice_listening', 'Listening... Tap to stop')}
+              {status === 'processing' && t('voice_processing', 'Understanding Intent...')}
+              {status === 'speaking' && t('voice_speaking', 'Speaking answer out loud...')}
+            </Text>
 
-          {/* Waveform graphic container */}
-          {(status === 'listening' || status === 'speaking') && (
-            <View style={styles.waveformContainer}>
-              <View style={[styles.waveBar, {height: 18}]} />
-              <View style={[styles.waveBar, {height: 32}]} />
-              <View style={[styles.waveBar, {height: 24}]} />
-              <View style={[styles.waveBar, {height: 40}]} />
-              <View style={[styles.waveBar, {height: 16}]} />
-            </View>
-          )}
+            {(status === 'listening' || status === 'speaking') && (
+              <View style={styles.waveformContainer}>
+                <View style={[styles.waveBar, {height: 10}]} />
+                <View style={[styles.waveBar, {height: 18}]} />
+                <View style={[styles.waveBar, {height: 14}]} />
+                <View style={[styles.waveBar, {height: 22}]} />
+                <View style={[styles.waveBar, {height: 10}]} />
+              </View>
+            )}
+          </View>
 
-          <TouchableOpacity
-            style={[
-              styles.micBtn,
-              status === 'listening' ? styles.micBtnActive : styles.micBtnIdle,
-            ]}
-            onPress={handleMicClick}
-            disabled={status === 'processing'}>
-            <Text style={styles.micIcon}>{status === 'listening' ? '◼' : '🎤'}</Text>
-          </TouchableOpacity>
-
-          {/* Text fallback row */}
-          <View style={styles.inputRow}>
+          {/* Integrated Input Bar */}
+          <View style={styles.inputContainer}>
             <TextInput
               style={styles.textInput}
               value={textInput}
               onChangeText={setTextInput}
-              placeholder="Or type a question..."
-              placeholderTextColor="#AEB9C9"
+              placeholder={t('voice_type_placeholder', 'Or type a question...')}
+              placeholderTextColor={colors.placeholder}
               onSubmitEditing={handleTextSubmit}
-              disabled={status === 'processing'}
+              editable={status !== 'processing'}
             />
+
+            {/* Mic button right next to input field */}
             <TouchableOpacity
-              style={styles.sendBtn}
-              onPress={handleTextSubmit}
-              disabled={!textInput.trim() || status === 'processing'}>
-              <Text style={styles.sendIcon}>➔</Text>
+              style={[
+                styles.iconBtn,
+                status === 'listening' ? styles.micBtnActive : styles.micBtnIdle,
+              ]}
+              onPress={handleMicClick}
+              disabled={status === 'processing'}
+              activeOpacity={0.8}>
+              <Text style={styles.micIconInline}>{status === 'listening' ? '◼' : '🎤'}</Text>
             </TouchableOpacity>
+
+            {/* Send button when typing text */}
+            {textInput.trim().length > 0 && (
+              <TouchableOpacity
+                style={[styles.iconBtn, styles.sendBtnInline]}
+                onPress={handleTextSubmit}
+                disabled={status === 'processing'}
+                activeOpacity={0.8}>
+                <Text style={styles.sendIconInline}>➔</Text>
+              </TouchableOpacity>
+            )}
           </View>
         </View>
       </View>
@@ -210,10 +340,14 @@ export default function VoiceAssistantScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F5F7F6',
+    backgroundColor: colors.background,
+  },
+  chatContainer: {
+    flex: 1,
+    padding: 16,
   },
   messageScroll: {
     flex: 1,
@@ -229,14 +363,16 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   userBubble: {
-    backgroundColor: '#1FA35F', // web brand 600
+    backgroundColor: colors.primary,
     alignSelf: 'flex-end',
+    borderBottomRightRadius: 4,
   },
   assistantBubble: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: '#E6EAE8',
+    borderColor: colors.border,
     alignSelf: 'flex-start',
+    borderBottomLeftRadius: 4,
   },
   userText: {
     color: '#FFFFFF',
@@ -244,7 +380,7 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   assistantText: {
-    color: '#2E3B52',
+    color: colors.text,
     fontSize: 14,
     lineHeight: 18,
   },
@@ -255,87 +391,83 @@ const styles = StyleSheet.create({
     marginTop: 6,
   },
   thinkingText: {
-    color: '#7C8AA0',
+    color: colors.textMuted,
     fontSize: 12,
     marginLeft: 6,
   },
   footerBar: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderTopWidth: 1,
-    borderColor: '#E6EAE8',
-    padding: 16,
+    borderColor: colors.border,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: Platform.OS === 'ios' ? 24 : 12,
+  },
+  statusRow: {
+    flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+    paddingHorizontal: 4,
   },
   statusText: {
     fontSize: 11,
-    color: '#7C8AA0',
-    fontWeight: 'bold',
-    marginBottom: 8,
+    color: colors.textMuted,
+    fontWeight: '700',
     textTransform: 'uppercase',
-  },
-  micBtn: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 16,
-    elevation: 3,
-    shadowColor: '#0F2B1D',
-    shadowOffset: {width: 0, height: 3},
-    shadowOpacity: 0.15,
-    shadowRadius: 6,
-  },
-  micBtnIdle: {
-    backgroundColor: '#1FA35F',
-  },
-  micBtnActive: {
-    backgroundColor: '#EB5757',
-  },
-  micIcon: {
-    fontSize: 24,
-    color: '#FFFFFF',
-  },
-  inputRow: {
-    flexDirection: 'row',
-    width: '100%',
-  },
-  textInput: {
-    flex: 1,
-    backgroundColor: '#F5F7F6',
-    borderWidth: 1,
-    borderColor: '#E6EAE8',
-    borderRadius: 10,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    fontSize: 14,
-    color: '#2E3B52',
-    marginRight: 8,
-  },
-  sendBtn: {
-    backgroundColor: '#141B29',
-    width: 40,
-    height: 40,
-    borderRadius: 10,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  sendIcon: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: 'bold',
   },
   waveformContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    height: 48,
-    marginBottom: 10,
+    height: 20,
   },
   waveBar: {
-    width: 6,
-    backgroundColor: '#1FA35F',
-    borderRadius: 3,
-    marginHorizontal: 3,
+    width: 3,
+    backgroundColor: colors.primary,
+    borderRadius: 2,
+    marginHorizontal: 2,
+  },
+  inputContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 24,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+  },
+  textInput: {
+    flex: 1,
+    fontSize: 14,
+    color: colors.text,
+    paddingHorizontal: 12,
+    paddingVertical: Platform.OS === 'ios' ? 8 : 6,
+  },
+  iconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginLeft: 6,
+  },
+  micBtnIdle: {
+    backgroundColor: colors.primary,
+  },
+  micBtnActive: {
+    backgroundColor: colors.danger,
+  },
+  micIconInline: {
+    fontSize: 16,
+    color: '#FFFFFF',
+  },
+  sendBtnInline: {
+    backgroundColor: colors.primary,
+  },
+  sendIconInline: {
+    fontSize: 14,
+    color: '#FFFFFF',
+    fontWeight: 'bold',
   },
 });

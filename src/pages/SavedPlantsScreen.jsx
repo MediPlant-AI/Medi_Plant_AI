@@ -1,4 +1,6 @@
 import React, {useState, useMemo} from 'react';
+import {useTheme} from '../context/ThemeContext';
+import {useLanguage} from '../context/LanguageContext';
 import {
   StyleSheet,
   Text,
@@ -14,12 +16,12 @@ import {useApp} from '../context/AppContext';
 const {width} = Dimensions.get('window');
 const CARD_WIDTH = (width - 48) / 2;
 
-const FILTERS = ['All', 'Herbs', 'Shrubs', 'Trees', 'Medicinal Plants'];
-
-export default function SavedPlantsScreen({navigation}) {
+export default function SavedPlantsScreen({ navigation }) {
+  const {colors} = useTheme();
+  const {t} = useLanguage();
+  const styles = makeStyles(colors);
   const {savedPlants, toggleSavedPlant} = useApp();
   const [query, setQuery] = useState('');
-  const [activeFilter, setActiveFilter] = useState('All');
 
   const filteredPlants = useMemo(() => {
     let list = [...savedPlants];
@@ -31,12 +33,8 @@ export default function SavedPlantsScreen({navigation}) {
       );
     }
 
-    if (activeFilter !== 'All') {
-      list = list.filter((p) => p.category === activeFilter);
-    }
-
     return list;
-  }, [savedPlants, query, activeFilter]);
+  }, [savedPlants, query]);
 
   return (
     <View style={styles.container}>
@@ -46,42 +44,26 @@ export default function SavedPlantsScreen({navigation}) {
           style={styles.searchInput}
           value={query}
           onChangeText={setQuery}
-          placeholder="Search saved plants..."
-          placeholderTextColor="#AEB9C9"
+          placeholder={t('saved_search_placeholder', 'Search saved collection...')}
+          placeholderTextColor={colors.placeholder}
         />
-      </View>
-
-      {/* Filter Horizontal Scroll */}
-      <View style={styles.filterContainer}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterScroll}>
-          {FILTERS.map((filter) => (
-            <TouchableOpacity
-              key={filter}
-              style={[styles.filterChip, activeFilter === filter && styles.filterChipActive]}
-              onPress={() => setActiveFilter(filter)}>
-              <Text style={[styles.filterChipText, activeFilter === filter && styles.filterChipTextActive]}>
-                {filter}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </ScrollView>
       </View>
 
       {/* List content */}
       <ScrollView contentContainerStyle={styles.listContent}>
         {savedPlants.length === 0 ? (
           <View style={styles.emptyContainer}>
-            <Text style={styles.emptyTitle}>No saved plants yet. ★</Text>
-            <Text style={styles.emptyDesc}>Save plants you identify so you can easily review them here.</Text>
+            <Text style={styles.emptyTitle}>{t('saved_empty_title', 'No saved plants yet')} ★</Text>
+            <Text style={styles.emptyDesc}>{t('saved_empty_desc', 'Plants you bookmark while exploring will appear in your saved collection.')}</Text>
             <TouchableOpacity
               style={styles.actionBtn}
               onPress={() => navigation.navigate('Identify Plant')}>
-              <Text style={styles.actionBtnText}>Identify a Plant</Text>
+              <Text style={styles.actionBtnText}>{t('saved_explore', 'Identify a Plant')}</Text>
             </TouchableOpacity>
           </View>
         ) : filteredPlants.length === 0 ? (
           <View style={styles.emptyContainer}>
-            <Text style={styles.emptyTitle}>No matches found</Text>
+            <Text style={styles.emptyTitle}>{t('hist_no_matches', 'No matches found')}</Text>
             <Text style={styles.emptyDesc}>Try adjusting your search queries or filters.</Text>
           </View>
         ) : (
@@ -92,7 +74,13 @@ export default function SavedPlantsScreen({navigation}) {
                 style={styles.plantCard}
                 onPress={() => navigation.navigate('PlantDetails', {id: plant.id})}>
                 <View style={styles.imgWrapper}>
-                  <Image source={{uri: plant.image}} style={styles.plantImg} />
+                  {plant.image && plant.image !== 'null' ? (
+                    <Image source={{uri: plant.image}} style={styles.plantImg} />
+                  ) : (
+                    <View style={[styles.plantImg, {backgroundColor: colors.primaryLight, justifyContent: 'center', alignItems: 'center'}]}>
+                      <Text style={{fontSize: 32}}>🌿</Text>
+                    </View>
+                  )}
                   <TouchableOpacity
                     style={styles.bookmarkBtn}
                     onPress={() => toggleSavedPlant(plant.id)}>
@@ -113,51 +101,24 @@ export default function SavedPlantsScreen({navigation}) {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F5F7F6',
+    backgroundColor: colors.background,
   },
   searchContainer: {
     padding: 16,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderBottomWidth: 1,
-    borderColor: '#E6EAE8',
+    borderColor: colors.border,
   },
   searchInput: {
-    backgroundColor: '#F5F7F6',
+    backgroundColor: colors.background,
     borderRadius: 10,
     paddingVertical: 8,
     paddingHorizontal: 12,
     fontSize: 14,
-    color: '#2E3B52',
-  },
-  filterContainer: {
-    backgroundColor: '#FFFFFF',
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    borderColor: '#E6EAE8',
-  },
-  filterScroll: {
-    paddingHorizontal: 16,
-  },
-  filterChip: {
-    backgroundColor: '#F5F7F6',
-    borderRadius: 16,
-    paddingVertical: 6,
-    paddingHorizontal: 14,
-    marginRight: 8,
-  },
-  filterChipActive: {
-    backgroundColor: '#1FA35F',
-  },
-  filterChipText: {
-    fontSize: 12,
-    color: '#7C8AA0',
-    fontWeight: '600',
-  },
-  filterChipTextActive: {
-    color: '#FFFFFF',
+    color: colors.text,
   },
   listContent: {
     padding: 16,
@@ -171,19 +132,19 @@ const styles = StyleSheet.create({
   emptyTitle: {
     fontSize: 16,
     fontWeight: 'bold',
-    color: '#2E3B52',
+    color: colors.text,
     marginBottom: 8,
   },
   emptyDesc: {
     fontSize: 13,
-    color: '#7C8AA0',
+    color: colors.textMuted,
     textAlign: 'center',
     paddingHorizontal: 32,
     marginBottom: 20,
     lineHeight: 18,
   },
   actionBtn: {
-    backgroundColor: '#1FA35F',
+    backgroundColor: colors.primary,
     borderRadius: 10,
     paddingVertical: 10,
     paddingHorizontal: 20,
@@ -198,13 +159,13 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   plantCard: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     width: CARD_WIDTH,
     borderRadius: 12,
     overflow: 'hidden',
     marginBottom: 16,
     borderWidth: 1,
-    borderColor: '#E6EAE8',
+    borderColor: colors.border,
   },
   imgWrapper: {
     position: 'relative',
@@ -219,7 +180,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     right: 8,
     top: 8,
-    backgroundColor: '#1FA35F',
+    backgroundColor: colors.primary,
     width: 24,
     height: 24,
     borderRadius: 12,
@@ -237,16 +198,16 @@ const styles = StyleSheet.create({
   plantName: {
     fontSize: 13,
     fontWeight: 'bold',
-    color: '#2E3B52',
+    color: colors.text,
   },
   plantScientific: {
     fontSize: 11,
     fontStyle: 'italic',
-    color: '#7C8AA0',
+    color: colors.textMuted,
     marginBottom: 6,
   },
   dateText: {
     fontSize: 10,
-    color: '#AEB9C9',
+    color: colors.placeholder,
   },
 });

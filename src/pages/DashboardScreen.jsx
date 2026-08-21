@@ -1,4 +1,6 @@
 import React from 'react';
+import {useTheme} from '../context/ThemeContext';
+import {useLanguage} from '../context/LanguageContext';
 import {
   StyleSheet,
   Text,
@@ -10,51 +12,53 @@ import {
 } from 'react-native';
 import {useAuth} from '../context/AuthContext';
 import {useApp} from '../context/AppContext';
-import {mockPlants} from '../data/mockPlants';
+
 
 const {width} = Dimensions.get('window');
 const CARD_WIDTH = (width - 48) / 2;
 
-export default function DashboardScreen({navigation}) {
+export default function DashboardScreen({ navigation }) {
+  const {colors} = useTheme();
+  const {t} = useLanguage();
+  const styles = makeStyles(colors);
   const {user} = useAuth();
-  const {savedPlants} = useApp();
-  const recentScans = mockPlants.slice(0, 4);
+  const {savedPlants, history} = useApp();
+  const recentScans = history.slice(0, 4);
 
   const stats = user?.stats || {
     totalScans: 0,
     accuracy: 100,
     savedPlants: 0,
-    questionsAsked: 0,
   };
 
   const QUICK_ACTIONS = [
     {
-      title: 'Identify Plant',
-      desc: 'Scan leaf & identify',
+      title: t('dash_action_identify_title', 'Identify Plant'),
+      desc: t('dash_action_identify_desc', 'Scan leaf & identify'),
       screen: 'Identify Plant',
-      bg: '#E9F8EF',
-      color: '#1FA35F',
+      bg: colors.primaryLight,
+      color: colors.primary,
     },
     {
-      title: 'Search History',
-      desc: 'View previous results',
+      title: t('dash_action_history_title', 'Scan History'),
+      desc: t('dash_action_history_desc', 'View previous results'),
       screen: 'Search History',
       bg: '#EBF3FE',
       color: '#2F80ED',
     },
     {
-      title: 'Voice Assistant',
-      desc: 'Ask about plants',
+      title: t('dash_action_voice_title', 'Voice Assistant'),
+      desc: t('dash_action_voice_desc', 'Ask about plants'),
       screen: 'Voice Assistant',
       bg: '#F5EEFC',
       color: '#9B51E0',
     },
     {
-      title: 'Saved Plants',
-      desc: 'View your collection',
+      title: t('dash_action_saved_title', 'Saved Collection'),
+      desc: t('dash_action_saved_desc', 'View your collection'),
       screen: 'Saved Plants',
       bg: '#FEF8EA',
-      color: '#F2C94C',
+      color: colors.amber,
     },
   ];
 
@@ -62,33 +66,29 @@ export default function DashboardScreen({navigation}) {
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       {/* Welcome Banner */}
       <View style={styles.banner}>
-        <Text style={styles.bannerTitle}>Welcome back, {user?.fullName?.split(' ')[0] || 'User'}! 🌿</Text>
-        <Text style={styles.bannerDesc}>Explore the healing power of nature with MediPlant AI.</Text>
+        <Text style={styles.bannerTitle}>{t('dash_welcome', 'Welcome back')}, {user?.fullName?.split(' ')[0] || 'User'}! 🌿</Text>
+        <Text style={styles.bannerDesc}>{t('dash_banner_desc', 'Explore the healing power of nature with MediPlant AI.')}</Text>
       </View>
 
       {/* Stats Grid */}
-      <Text style={styles.sectionHeader}>Your Progress</Text>
+      <Text style={styles.sectionHeader}>{t('dash_quick_actions', 'Quick Actions')}</Text>
       <View style={styles.grid}>
         <View style={styles.statCard}>
-          <Text style={styles.statVal}>{stats.totalScans}</Text>
-          <Text style={styles.statLabel}>Total Scans</Text>
+          <Text style={styles.statVal}>{history.length}</Text>
+          <Text style={styles.statLabel}>{t('dash_stat_scans', 'Total Scans')}</Text>
         </View>
         <View style={styles.statCard}>
-          <Text style={[styles.statVal, {color: '#1FA35F'}]}>{stats.accuracy}%</Text>
-          <Text style={styles.statLabel}>Accuracy</Text>
+          <Text style={[styles.statVal, {color: colors.primary}]}>{stats.accuracy}%</Text>
+          <Text style={styles.statLabel}>{t('dash_stat_accuracy', 'Accuracy')}</Text>
         </View>
         <View style={styles.statCard}>
-          <Text style={[styles.statVal, {color: '#F2C94C'}]}>{savedPlants.length}</Text>
-          <Text style={styles.statLabel}>Saved Plants</Text>
-        </View>
-        <View style={styles.statCard}>
-          <Text style={[styles.statVal, {color: '#9B51E0'}]}>{stats.questionsAsked}</Text>
-          <Text style={styles.statLabel}>Questions Asked</Text>
+          <Text style={[styles.statVal, {color: colors.amber}]}>{savedPlants.length}</Text>
+          <Text style={styles.statLabel}>{t('dash_stat_saved', 'Saved Plants')}</Text>
         </View>
       </View>
 
       {/* Quick Actions */}
-      <Text style={styles.sectionHeader}>Quick Actions</Text>
+      <Text style={styles.sectionHeader}>{t('dash_quick_actions', 'Quick Actions')}</Text>
       <View style={styles.grid}>
         {QUICK_ACTIONS.map((action, i) => (
           <TouchableOpacity
@@ -103,9 +103,9 @@ export default function DashboardScreen({navigation}) {
 
       {/* Recent Scans */}
       <View style={styles.sectionRow}>
-        <Text style={styles.sectionHeader}>Recent Scans</Text>
+        <Text style={styles.sectionHeader}>{t('dash_recent_scans', 'Recent Scans')}</Text>
         <TouchableOpacity onPress={() => navigation.navigate('Search History')}>
-          <Text style={styles.linkText}>View All</Text>
+          <Text style={styles.linkText}>{t('dash_view_all', 'View All')}</Text>
         </TouchableOpacity>
       </View>
       <View style={styles.grid}>
@@ -114,7 +114,13 @@ export default function DashboardScreen({navigation}) {
             key={i}
             style={styles.plantCard}
             onPress={() => navigation.navigate('PlantDetails', {id: plant.id})}>
-            <Image source={{uri: plant.image}} style={styles.plantImg} />
+            {plant.image && plant.image !== 'null' ? (
+              <Image source={{uri: plant.image}} style={styles.plantImg} />
+            ) : (
+              <View style={[styles.plantImg, {backgroundColor: colors.primaryLight, justifyContent: 'center', alignItems: 'center'}]}>
+                <Text style={{fontSize: 32}}>🌿</Text>
+              </View>
+            )}
             <View style={styles.plantInfo}>
               <Text style={styles.plantName}>{plant.commonName}</Text>
               <Text style={styles.plantScientific}>{plant.scientificName}</Text>
@@ -129,17 +135,17 @@ export default function DashboardScreen({navigation}) {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F5F7F6', // matching web .bg-surface
+    backgroundColor: colors.background, // matching web .bg-surface
   },
   content: {
     padding: 16,
     paddingBottom: 32,
   },
   banner: {
-    backgroundColor: '#141B29', // matching web .bg-ink-800
+    backgroundColor: colors.card, // matching web .bg-ink-800
     borderRadius: 16,
     padding: 20,
     marginBottom: 24,
@@ -147,17 +153,17 @@ const styles = StyleSheet.create({
   bannerTitle: {
     fontSize: 20,
     fontWeight: 'bold',
-    color: '#FFFFFF',
+    color: colors.text,
     marginBottom: 6,
   },
   bannerDesc: {
     fontSize: 14,
-    color: '#AEB9C9',
+    color: colors.placeholder,
   },
   sectionHeader: {
     fontSize: 16,
     fontWeight: '700',
-    color: '#2E3B52', // matching web .text-ink-500
+    color: colors.text, // matching web .text-ink-500
     marginBottom: 12,
   },
   sectionRow: {
@@ -168,7 +174,7 @@ const styles = StyleSheet.create({
   },
   linkText: {
     fontSize: 14,
-    color: '#1FA35F',
+    color: colors.primary,
     fontWeight: '600',
     marginBottom: 12,
   },
@@ -179,13 +185,13 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   statCard: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     width: CARD_WIDTH,
     borderRadius: 12,
     padding: 16,
     marginBottom: 12,
     borderWidth: 1,
-    borderColor: '#E6EAE8',
+    borderColor: colors.border,
     elevation: 2,
     shadowColor: '#0F2B1D',
     shadowOffset: {width: 0, height: 2},
@@ -195,12 +201,12 @@ const styles = StyleSheet.create({
   statVal: {
     fontSize: 24,
     fontWeight: 'bold',
-    color: '#2E3B52',
+    color: colors.text,
     marginBottom: 4,
   },
   statLabel: {
     fontSize: 12,
-    color: '#7C8AA0',
+    color: colors.textMuted,
   },
   actionCard: {
     width: CARD_WIDTH,
@@ -216,16 +222,16 @@ const styles = StyleSheet.create({
   },
   actionDesc: {
     fontSize: 11,
-    color: '#4E5D75',
+    color: colors.textSecondary,
   },
   plantCard: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     width: CARD_WIDTH,
     borderRadius: 12,
     overflow: 'hidden',
     marginBottom: 12,
     borderWidth: 1,
-    borderColor: '#E6EAE8',
+    borderColor: colors.border,
   },
   plantImg: {
     width: '100%',
@@ -237,16 +243,16 @@ const styles = StyleSheet.create({
   plantName: {
     fontSize: 14,
     fontWeight: 'bold',
-    color: '#2E3B52',
+    color: colors.text,
   },
   plantScientific: {
     fontSize: 11,
     fontStyle: 'italic',
-    color: '#7C8AA0',
+    color: colors.textMuted,
     marginBottom: 6,
   },
   matchBadge: {
-    backgroundColor: '#E9F8EF',
+    backgroundColor: colors.primaryLight,
     borderRadius: 12,
     paddingVertical: 2,
     paddingHorizontal: 8,

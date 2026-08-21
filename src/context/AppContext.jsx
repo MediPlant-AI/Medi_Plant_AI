@@ -1,99 +1,147 @@
 import React, {createContext, useContext, useState, useEffect, useCallback, useMemo} from 'react';
-import firestore from '@react-native-firebase/firestore';
+import { supabase } from '../lib/supabaseClient';
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from '../config';
 import {useAuth} from './AuthContext';
-import {mockPlants} from '../data/mockPlants';
+import {fetchPlantDetails} from '../lib/plantDetailsApi';
 
 const AppContext = createContext(null);
 
 export function AppProvider({children}) {
   const {user} = useAuth();
-  const [savedPlantIds, setSavedPlantIds] = useState(new Set(['neem-002', 'aloevera-003']));
+  const [savedPlantIds, setSavedPlantIds] = useState(new Set());
+  const [savedPlants, setSavedPlants] = useState([]);
   const [history, setHistory] = useState([]);
   const [historyLoading, setHistoryLoading] = useState(true);
   const [toasts, setToasts] = useState([]);
 
-  // Check if Firebase Firestore is available
-  const [useMock, setUseMock] = useState(false);
+  // Check if Supabase URL is placeholder
+  const useMock = useMemo(() => {
+    return SUPABASE_URL === 'SUPABASE_URL' || SUPABASE_ANON_KEY === 'SUPABASE_ANON_KEY';
+  }, []);
 
-  // Sync Saved Plants and History from Firestore when user changes
+  const fetchSavedPlants = useCallback(async () => {
+    if (!user || useMock) return;
+    try {
+      const { data, error } = await supabase
+        .from('saved_plants')
+        .select('plant_id')
+        .eq('user_id', user.uid);
+      if (error) throw error;
+      if (data) {
+        setSavedPlantIds(new Set(data.map((item) => item.plant_id)));
+      }
+    } catch (err) {
+      console.warn('Failed to fetch saved plants from Supabase', err);
+    }
+  }, [user, useMock]);
+
+  const fetchHistory = useCallback(async () => {
+    if (!user || useMock) {
+      setHistoryLoading(false);
+      return;
+    }
+    try {
+      const { data, error } = await supabase
+        .from('history')
+        .select('*')
+        .eq('user_id', user.uid)
+        .order('created_at', { ascending: false });
+      if (error) throw error;
+      if (data) {
+        // Build a map: commonName (normalized) → image_url from plants table
+        // We match by common_name since plant_id stored in history may be a label.
+        const uniqueNames = Array.from(
+          new Set(
+            data
+              .map(i => i.common_name)
+              .filter(Boolean)
+          )
+        );
+
+        // Fetch plant images for all unique plant names in one batch
+        const plantResults = await Promise.all(
+          uniqueNames.map(name => fetchPlantDetails(name))
+        );
+        const plantsMap = {}; // key: normalized common_name → image_url
+        plantResults.forEach((p, idx) => {
+          if (p && p.image_url) {
+            const key = (uniqueNames[idx] || '').toLowerCase().replace(/[\s_]+/g, '');
+            plantsMap[key] = p.image_url;
+          }
+        });
+
+        setHistory(
+          data.map((item) => {
+            const nameKey = (item.common_name || '').toLowerCase().replace(/[\s_]+/g, '');
+            return {
+              historyId: item.id,
+              plantId: item.plant_id,
+              commonName: item.common_name,
+              scientificName: item.scientific_name,
+              // Prefer image from plants table; fall back to what was stored in history
+              image: plantsMap[nameKey] || item.image || null,
+              confidence: item.confidence ? parseFloat(item.confidence) : null,
+              date: new Date(item.created_at).toISOString().slice(0, 10),
+              time: new Date(item.created_at).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}),
+              timestamp: new Date(item.created_at).getTime(),
+            };
+          })
+        );
+      }
+    } catch (err) {
+      console.warn('Failed to fetch scan history from Supabase', err);
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, [user, useMock]);
+
+  // Sync Saved Plants and History when user changes or on mount
   useEffect(() => {
     if (!user) {
       setHistory([]);
       return;
     }
 
-    try {
-      setHistoryLoading(true);
-
-      // Listen to saved plants IDs
-      const savedUnsubscribe = firestore()
-        .collection('users')
-        .doc(user.uid)
-        .collection('saved')
-        .onSnapshot((querySnapshot) => {
-          const ids = new Set();
-          querySnapshot.forEach((doc) => {
-            ids.add(doc.id);
-          });
-          setSavedPlantIds(ids);
-        }, (err) => {
-          console.warn('Firestore saved plants subscription failed, falling back to mock.', err);
-          setUseMock(true);
-        });
-
-      // Listen to scan history
-      const historyUnsubscribe = firestore()
-        .collection('users')
-        .doc(user.uid)
-        .collection('history')
-        .orderBy('timestamp', 'desc')
-        .onSnapshot((querySnapshot) => {
-          const list = [];
-          querySnapshot.forEach((doc) => {
-            list.push({historyId: doc.id, ...doc.data()});
-          });
-          setHistory(list);
-          setHistoryLoading(false);
-        }, (err) => {
-          console.warn('Firestore history subscription failed, falling back to mock.', err);
-          setUseMock(true);
-          // Set mock history
-          const mockHist = mockPlants.slice(0, 3).map((plant, index) => ({
-            historyId: `hist-${plant.id}`,
-            plantId: plant.id,
-            commonName: plant.commonName,
-            scientificName: plant.scientificName,
-            image: plant.image,
-            confidence: plant.confidence,
-            date: `2026-07-${18 - index * 3}`,
-            time: `09:${15 + index * 5} AM`,
-          }));
-          setHistory(mockHist);
-          setHistoryLoading(false);
-        });
-
-      return () => {
-        savedUnsubscribe();
-        historyUnsubscribe();
-      };
-    } catch (err) {
-      console.warn('Firestore not configured or unavailable, using mock states.', err);
-      setUseMock(true);
-      // Load mock history
-      const mockHist = mockPlants.slice(0, 3).map((plant, index) => ({
-        historyId: `hist-${plant.id}`,
-        plantId: plant.id,
-        commonName: plant.commonName,
-        scientificName: plant.scientificName,
-        image: plant.image,
-        confidence: plant.confidence,
-        date: `2026-07-${18 - index * 3}`,
-        time: `09:${15 + index * 5} AM`,
-      }));
-      setHistory(mockHist);
+    if (useMock) {
+      console.warn('Supabase not configured — no data source available.');
+      setHistory([]);
+      setSavedPlantIds(new Set());
       setHistoryLoading(false);
+      return;
     }
-  }, [user]);
+
+    setHistoryLoading(true);
+    fetchSavedPlants();
+    fetchHistory();
+
+    // Set up Supabase Realtime subscriptions
+    const savedPlantsChannel = supabase
+      .channel('saved_plants_changes')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'saved_plants', filter: `user_id=eq.${user.uid}` },
+        () => {
+          fetchSavedPlants();
+        }
+      )
+      .subscribe();
+
+    const historyChannel = supabase
+      .channel('history_changes')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'history', filter: `user_id=eq.${user.uid}` },
+        () => {
+          fetchHistory();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(savedPlantsChannel);
+      supabase.removeChannel(historyChannel);
+    };
+  }, [user, useMock, fetchSavedPlants, fetchHistory]);
 
   const addToast = useCallback((message, type = 'success') => {
     const id = Date.now();
@@ -125,32 +173,80 @@ export function AppProvider({children}) {
           return next;
         });
       } else {
-        const docRef = firestore()
-          .collection('users')
-          .doc(user.uid)
-          .collection('saved')
-          .doc(plantId);
-
         if (isSaved) {
-          await docRef.delete();
+          const { error } = await supabase
+            .from('saved_plants')
+            .delete()
+            .eq('user_id', user.uid)
+            .eq('plant_id', plantId);
+          if (error) throw error;
+          setSavedPlantIds((prev) => {
+            const next = new Set(prev);
+            next.delete(plantId);
+            return next;
+          });
           addToast('Removed from saved plants', 'info');
         } else {
-          await docRef.set({
-            savedAt: firestore.FieldValue.serverTimestamp(),
+          const { error } = await supabase
+            .from('saved_plants')
+            .insert({
+              user_id: user.uid,
+              plant_id: plantId,
+            });
+          if (error) throw error;
+          setSavedPlantIds((prev) => {
+            const next = new Set(prev);
+            next.add(plantId);
+            return next;
           });
           addToast('Plant saved to your collection', 'success');
         }
       }
     } catch (err) {
-      console.warn('Failed to toggle saved plant in Firestore', err);
+      console.warn('Failed to toggle saved plant in Supabase', err);
       addToast('Error updating collection', 'error');
     }
   }, [user, savedPlantIds, useMock, addToast]);
 
   const isPlantSaved = useCallback((plantId) => savedPlantIds.has(plantId), [savedPlantIds]);
 
-  const savedPlants = useMemo(() => {
-    return mockPlants.filter((plant) => savedPlantIds.has(plant.id));
+  // Fetch full plant details (name, image, etc.) for whatever is
+  // currently saved, from YOUR OWN Supabase `plants` table — not mock data.
+  useEffect(() => {
+    let isMounted = true;
+
+    const loadSavedPlantDetails = async () => {
+      if (savedPlantIds.size === 0) {
+        setSavedPlants([]);
+        return;
+      }
+
+      const ids = Array.from(savedPlantIds);
+      const results = await Promise.all(ids.map((id) => fetchPlantDetails(id)));
+
+      if (!isMounted) return;
+
+      const mapped = results
+        .map((row, i) => {
+          if (!row) {
+            // Saved, but not yet in the plants table — still show
+            // something rather than silently dropping it from the list.
+            return { id: ids[i], commonName: ids[i] };
+          }
+          return {
+            id: row.id,
+            commonName: row.common_name,
+            scientificName: row.scientific_name,
+            image: row.image_url,
+            description: row.description,
+          };
+        });
+
+      setSavedPlants(mapped);
+    };
+
+    loadSavedPlantDetails();
+    return () => { isMounted = false; };
   }, [savedPlantIds]);
 
   const deleteHistoryEntry = useCallback(async (historyId) => {
@@ -161,16 +257,17 @@ export function AppProvider({children}) {
         setHistory((prev) => prev.filter((entry) => entry.historyId !== historyId));
         addToast('Removed from search history', 'info');
       } else {
-        await firestore()
-          .collection('users')
-          .doc(user.uid)
-          .collection('history')
-          .doc(historyId)
-          .delete();
+        const { error } = await supabase
+          .from('history')
+          .delete()
+          .eq('id', historyId)
+          .eq('user_id', user.uid);
+        if (error) throw error;
+        setHistory((prev) => prev.filter((entry) => entry.historyId !== historyId));
         addToast('Removed from search history', 'info');
       }
     } catch (err) {
-      console.warn('Failed to delete history from Firestore', err);
+      console.warn('Failed to delete history from Supabase', err);
     }
   }, [user, useMock, addToast]);
 
@@ -195,16 +292,40 @@ export function AppProvider({children}) {
           ...prev,
         ]);
       } else {
-        await firestore()
-          .collection('users')
-          .doc(user.uid)
-          .collection('history')
-          .add(newEntry);
+        const { data, error } = await supabase
+          .from('history')
+          .insert({
+            user_id: user.uid,
+            plant_id: entry.plantId,
+            common_name: entry.commonName,
+            scientific_name: entry.scientificName,
+            image: entry.image,
+            confidence: entry.confidence,
+          })
+          .select();
+        if (error) throw error;
+        if (data && data[0]) {
+          const inserted = data[0];
+          const mapped = {
+            historyId: inserted.id,
+            plantId: inserted.plant_id,
+            commonName: inserted.common_name,
+            scientificName: inserted.scientific_name,
+            image: inserted.image || entry.image,
+            confidence: inserted.confidence ? parseFloat(inserted.confidence) : null,
+            date: new Date(inserted.created_at).toISOString().slice(0, 10),
+            time: new Date(inserted.created_at).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}),
+            timestamp: new Date(inserted.created_at).getTime(),
+          };
+          setHistory((prev) => [mapped, ...prev]);
+        } else {
+          fetchHistory();
+        }
       }
     } catch (err) {
-      console.warn('Failed to add scan history to Firestore', err);
+      console.warn('Failed to add scan history to Supabase', err);
     }
-  }, [user, useMock]);
+  }, [user, useMock, fetchHistory]);
 
   const value = useMemo(() => ({
     savedPlants,
@@ -212,6 +333,7 @@ export function AppProvider({children}) {
     toggleSavedPlant,
     history,
     historyLoading,
+    fetchHistory,
     deleteHistoryEntry,
     addHistoryEntry,
     toasts,
@@ -223,6 +345,7 @@ export function AppProvider({children}) {
     toggleSavedPlant,
     history,
     historyLoading,
+    fetchHistory,
     deleteHistoryEntry,
     addHistoryEntry,
     toasts,
